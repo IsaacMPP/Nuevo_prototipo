@@ -1261,6 +1261,6 @@ test("Biblia local: borrador nativo sin pantalla y Programa local aislado",()=>{
  assert.ok(publish.includes("snapshotLocalBible(bibleDraft.out"))
  assert.ok(!publish.includes("sendScriptureToJAOutputs")&&!publish.includes("outputs.update")&&!publish.includes("setOutput("))
  assert.ok(shell.includes("await prepareGeminiScriptureDraft(JA_LOCAL_BIBLE_ID)"))
- assert.ok(shell.includes("if(available.length && localBible?.following)"))
+ assert.match(shell, /if\s*\(\s*available\.length\s*&&\s*localBible\?\.following\s*\)\s*localBible\s*=\s*\{\s*\.\.\.localBible\s*,\s*following\s*:\s*false\s*\}/, "Al reconectar una pantalla debe desarmarse el seguimiento local")
  assert.ok(shell.includes("Programa local · Sin emisión externa"))
 })
