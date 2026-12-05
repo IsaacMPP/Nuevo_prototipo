@@ -43,6 +43,7 @@
     import { videoSync } from "../media/video/videoSync"
     import PreviewOutput from "../output/preview/PreviewOutput.svelte"
     import JaGeminiBiblePreview from "./JaGeminiBiblePreview.svelte"
+    import { JA_LOCAL_BIBLE_ID, snapshotLocalBible, canFollowLocalBible, type LocalBibleProgram } from "../../utils/jaLocalBibleProgram"
     import JaGeminiBibleEditor from "./JaGeminiBibleEditor.svelte"
     import { jaBibleAppearances, loadJABibleAppearances, setJABibleAppearance } from "../../utils/jaBibleAppearance"
     import JaGeminiSettings from "./JaGeminiSettings.svelte"
@@ -83,7 +84,7 @@
     let scriptureTarget: HTMLElement | null = null
     let activeBibleId = ""
     let screenRenderers: PreviewOutput[] = []
-    let screenStructure = ""
+    let screenStructure = "\u0000"
     let operatorDisplayId = ""
     let knownExternalDisplayIds = new Set<string>()
     let displaysChecked = false
@@ -678,6 +679,13 @@
     let biblePreviewGeneration = 0
     let biblePreviewReady = false
     let biblePreviewReference = ""
+    let biblePreviewOutputId = ""
+    let bibleDraft: Awaited<ReturnType<typeof prepareGeminiScriptureDraft>> = null
+    let localBible: LocalBibleProgram | null = null
+    let localBibleRenderer: JaGeminiBiblePreview | null = null
+    let localBibleRevision = 0
+    let renderedLocalBibleRevision = -1
+    $: bibleEditOutputId = selectedId || JA_LOCAL_BIBLE_ID
     // Live follow is armed only after an explicitly confirmed Bible projection.
     // Clicking a verse still edits private Preview; only operator arrow controls
     // may advance a live Bible on the exact on-air destination group.
@@ -839,6 +847,7 @@
     }
     function setOperatorEffect(id: string) {
         if (get(outLocked)) return notice("La salida está bloqueada")
+        if(chooseOutput().length===0 && localBible && id===JA_BLACK){updateLocalBibleProgram({...localBible,black:!localBible.black});return}
         const output = selectedId ? get(outputs)[selectedId] : null
         if (!output?.active || !output.enabled) return notice("Selecciona una salida activa")
         const active = output.out?.effects || []
@@ -930,7 +939,7 @@
         if(bibleProject){
             bibleProject.textContent=count>1 ? "▶ Proyectar en "+count+" pantallas" :
                 count===1 ? "▶ Proyectar en "+(get(outputs)[destinations[0]]?.name||"pantalla marcada") :
-                "▶ Marca una pantalla para proyectar"
+                chooseOutput().length===0 ? "▶ Proyectar en Programa local" : "▶ Marca una pantalla para proyectar"
         }
         const status=host.querySelector<HTMLElement>(".ja-sync-state")
         if(status){
@@ -1694,7 +1703,7 @@
         if(publishingGroup)return notice("Ya se está preparando un envío sincronizado.")
         const selected=markedGroupTargets()
         if(!selected.length){
-            if(mode==="biblia")return notice("No hay pantalla externa; el versículo sigue en Vista previa.")
+            if(mode==="biblia"){if(chooseOutput().length===0)publishLocalBible();else notice("Marca una pantalla externa para proyectar la Biblia.");return}
             if(!prepared)return notice("Prepara primero un archivo real.")
             const kind=getMediaType(getExtension(prepared))
             if(audioOnlyLocal || kind==="audio"){void playJAOnlySound(prepared,[],()=>!!prepared);return}
@@ -2030,6 +2039,7 @@
     // el archivo de imagen/vídeo que sirve de fondo ni sobre el audio.
     function clearSelectedTextLayer() {
         if (get(outLocked)) return notice("La salida está bloqueada")
+        if(chooseOutput().length===0 && localBible){updateLocalBibleProgram({...localBible,out:{...localBible.out,slide:null},following:false});return}
         const output = get(outputs)[selectedId]
         if (!selectedId || !output?.enabled || !output.active) return notice("Selecciona una salida activa para limpiar texto")
         if (!output.out?.slide) return notice("Esta salida no contiene una capa de texto o diapositiva que limpiar")
@@ -2602,13 +2612,13 @@
             target?.classList.toggle("ja-checked",syncedTargetIds.has(id))
         }
         syncProgram()
-        if (mode === "biblia" && biblePreviewReady && biblePreviewRenderer) biblePreviewRenderer.$set({outputId: selectedId})
+        if (mode === "biblia" && biblePreviewOutputId !== (selectedId || JA_LOCAL_BIBLE_ID)) scheduleBiblePreview()
         const bibleProject=el("moduleView_biblia")?.querySelector<HTMLButtonElement>(".ja-bible-project")
         if (bibleProject){
             const chosen=markedGroupTargets()
             bibleProject.textContent=chosen.length>1 ? "▶ Proyectar en "+chosen.length+" pantallas" :
                 chosen.length===1 ? "▶ Proyectar en "+(get(outputs)[chosen[0]]?.name||"pantalla elegida") :
-                "▶ Marca una pantalla para proyectar"
+                chooseOutput().length===0 ? "▶ Proyectar en Programa local" : "▶ Marca una pantalla para proyectar"
         }
     }
     function getRememberedLoop(outputId:string,path:string):boolean {
@@ -2700,13 +2710,28 @@
         const target = el("programCanvasContent")
         const available = chooseOutput()
         const output = selectedId ? get(outputs)[selectedId] : null
-        if (target && renderedOutput !== selectedId) {
+        if (available.length && localBible?.following) localBible={...localBible,following:false}
+        const localVisible = available.length===0 && !!localBible
+        const renderKey=localVisible ? JA_LOCAL_BIBLE_ID : selectedId || "ja-no-output"
+        if (target && (renderedOutput !== renderKey || (localVisible && renderedLocalBibleRevision!==localBibleRevision))) {
             programRenderer?.$destroy()
             programRenderer = null
-            renderedOutput = selectedId
+            localBibleRenderer?.$destroy()
+            localBibleRenderer=null
+            renderedOutput = renderKey
             target.replaceChildren()
-            if (selectedId) programRenderer = new PreviewOutput({ target, props: { outputId: selectedId } })
-            else target.textContent = "Sin salida configurada"
+            if (localVisible && localBible) {
+                renderedLocalBibleRevision=localBibleRevision
+                if(localBible.black){target.style.backgroundColor="#000000"}
+                else {
+                    target.style.removeProperty("background-color")
+                    localBibleRenderer=new JaGeminiBiblePreview({target,props:{outputId:JA_LOCAL_BIBLE_ID,prepared:localBible.out}})
+                }
+            } else {
+                target.style.removeProperty("background-color")
+                if (selectedId) programRenderer = new PreviewOutput({ target, props: { outputId: selectedId } })
+                else target.textContent = "Sin salida externa · Proyecta una Biblia en Programa local"
+            }
         }
         const path = output?.out?.background?.path || output?.out?.background?.id || ""
         const valid = !!path && (getMediaType(getExtension(path)) === "video" || output?.out?.background?.type === "player")
@@ -2727,9 +2752,9 @@
             })
         }
         const label = el("programStateLabel")
-        if (label) label.textContent = output ? (path ? fileName(path) : "Salida libre") : "Sin salida"
+        if (label) label.textContent = localVisible ? (localBible?.black ? "Negro local" : "Biblia · Solo consola") : output ? (path ? fileName(path) : "Salida libre") : "Sin salida"
         const badge = el("programBadgeText")
-        if (badge) badge.textContent = output ? (path ? "Programa · Activo" : "Programa · Sin emisión") : "Programa · Sin salida"
+        if (badge) badge.textContent = localVisible ? "Programa local · Sin emisión externa" : output ? (path ? "Programa · Activo" : "Programa · Sin emisión") : "Programa · Sin salida"
         updateTransport()
         updateProgramLoopButton()
         // La primera prueba no cambia automáticamente salidas no seleccionadas.
@@ -3069,6 +3094,7 @@
         if (mode === "biblia" && next !== "biblia") {
             bibleEditorOpen=false
             bibleFollowEnabled=false
+            if(localBible)localBible={...localBible,following:false}
             bibleNavigationQueue.length=0
             scriptureView?.$destroy();scriptureView=null
             scriptureTarget=null
@@ -3245,6 +3271,7 @@
     function scheduleBiblePreview() {
         if (mode !== "biblia") return
         const generation = ++biblePreviewGeneration
+        biblePreviewOutputId=selectedId || JA_LOCAL_BIBLE_ID
         biblePreviewReady = false
         if (biblePreviewTimer) clearTimeout(biblePreviewTimer)
         biblePreviewTimer = setTimeout(() => { void renderBiblePreview(generation) }, 90)
@@ -3252,10 +3279,11 @@
     async function renderBiblePreview(generation: number) {
         const before = JSON.stringify(get(activeScripture).reference || null)
         const bibleId = activeBibleId
+        const draftOutputId=selectedId || JA_LOCAL_BIBLE_ID
         try {
-            const draft = await prepareGeminiScriptureDraft(selectedId)
+            const draft = selectedId ? await prepareGeminiScriptureDraft(selectedId) : await prepareGeminiScriptureDraft(JA_LOCAL_BIBLE_ID)
             if (generation !== biblePreviewGeneration || mode !== "biblia" ||
-                bibleId !== activeBibleId || before !== JSON.stringify(get(activeScripture).reference || null)) return
+                bibleId !== activeBibleId || draftOutputId!==(selectedId || JA_LOCAL_BIBLE_ID) || before !== JSON.stringify(get(activeScripture).reference || null)) return
             const target = el("previewCanvasContent")
             if (!target) return
             biblePreviewRenderer?.$destroy()
@@ -3264,14 +3292,17 @@
             previewMedia = null
             prepared = ""
             target.replaceChildren()
-            if (!draft || !selectedId) {
+            bibleDraft=null
+            if (!draft) {
                 target.textContent = "Selecciona un versículo para preparar Vista previa"
                 return
             }
             biblePreviewRenderer = new JaGeminiBiblePreview({
-                target, props: { outputId: selectedId, prepared: draft.out }
+                target, props: { outputId: draftOutputId, prepared: draft.out }
             })
             biblePreviewReference = before
+            biblePreviewOutputId=draftOutputId
+            bibleDraft=draft
             biblePreviewReady = true
             const counter = el("previewTimeCounter")
             if (counter) counter.textContent = "Biblia · Vista previa"
@@ -3283,6 +3314,26 @@
             biblePreviewReady = false
             notice("No se pudo preparar Vista previa bíblica: " + String(error))
         }
+    }
+
+    // The ID is only a renderer and style preference, not an output or target.
+    function updateLocalBibleProgram(next:LocalBibleProgram|null){
+        localBible=next
+        localBibleRevision++
+        syncProgram()
+        updateBibleFollowControls()
+    }
+    function publishLocalBible(){
+        if(chooseOutput().length || get(outLocked))return
+        const reference=JSON.stringify(get(activeScripture).reference||null)
+        if(!biblePreviewReady || !bibleDraft || biblePreviewOutputId!==JA_LOCAL_BIBLE_ID ||
+            biblePreviewReference!==reference || bibleDraft.categoryId!==activeBibleId)
+            return notice("Selecciona un versículo y espera a que se prepare en Vista previa.")
+        ++bibleControlGeneration
+        bibleNavigationQueue.length=0
+        bibleFollowEnabled=false
+        updateLocalBibleProgram(snapshotLocalBible(bibleDraft.out,activeBibleId,reference))
+        notice("Biblia proyectada en Programa local. No se envió a ninguna pantalla externa.")
     }
 
     function updateBibleViewButtons(){
@@ -3302,6 +3353,14 @@
         if(mode!=="biblia")return
         const follow=el("moduleView_biblia")?.querySelector<HTMLButtonElement>(".ja-bible-follow")
         if(follow){
+            const localMode=chooseOutput().length===0
+            const localLive=localMode && !!localBible?.out.slide && localBible.version===activeBibleId
+            if(localMode){
+                follow.setAttribute("aria-pressed",String(localLive && !!localBible?.following))
+                follow.disabled=bibleNavigationBusy || bibleControlRestoring
+                follow.textContent=localLive && localBible?.following ? "● Seguir en Programa local" : localLive ? "○ Seguir en Programa local: apagado" : "○ Vista previa solamente"
+                follow.title="Proyecta un versículo en Programa local para habilitar seguimiento."
+            }else{
             const live=bibleFollowGroupStillLive()
             follow.setAttribute("aria-pressed",String(bibleFollowEnabled && live))
             follow.disabled=bibleNavigationBusy || bibleControlRestoring
@@ -3311,6 +3370,7 @@
             follow.title=live
                 ? "Activa o pausa el seguimiento de versículos en las pantallas donde ya se proyectó la Biblia"
                 : "Proyecta primero un versículo para habilitar el seguimiento en vivo"
+            }
         }
         for(const nav of el("moduleView_biblia")?.querySelectorAll<HTMLButtonElement>(".ja-bible-prev,.ja-bible-next")||[])
             nav.disabled=!scriptureView || bibleControlRestoring || bibleNavigationQueue.length>=8
@@ -3346,10 +3406,20 @@
                 const routeGeneration=bibleControlGeneration
                 const before=JSON.stringify(get(activeScripture).reference||null)
                 const follow=bibleFollowEnabled && bibleFollowGroupStillLive() && !get(outLocked)
+                const localBefore=localBible
+                const followLocal=canFollowLocalBible(localBefore,chooseOutput().length,activeBibleId,get(outLocked))
                 await scriptureView.navigatePreparedVerse(moveLeft)
                 if(mode!=="biblia" || routeGeneration!==bibleControlGeneration)break
                 const after=JSON.stringify(get(activeScripture).reference||null)
                 if(before===after)continue
+                if(followLocal){
+                    const version=activeBibleId
+                    const draft=await prepareGeminiScriptureDraft(JA_LOCAL_BIBLE_ID)
+                    if(draft && localBible===localBefore && routeGeneration===bibleControlGeneration && version===activeBibleId &&
+                        after===JSON.stringify(get(activeScripture).reference||null) && canFollowLocalBible(localBible,chooseOutput().length,version,get(outLocked)))
+                        updateLocalBibleProgram({...snapshotLocalBible(draft.out,version,after),black:!!localBefore?.black})
+                    continue
+                }
                 if(!follow || !bibleFollowEnabled)continue
                 // Prepare the exact Bible reference privately before an on-air
                 // update; never project a stale result after a rapid selection.
@@ -3385,8 +3455,7 @@
         enqueueBibleNavigation(e.key === "ArrowLeft")
     }
     function chooseBibleBackground(){
-        if(!selectedId || !chooseOutput().includes(selectedId))return notice("Selecciona una salida antes de elegir fondo bíblico.")
-        bibleBackgroundPickerTarget=selectedId
+        bibleBackgroundPickerTarget=selectedId || JA_LOCAL_BIBLE_ID
         sendMain(Main.OPEN_FILE,{id:"ja-gemini-bible-background",channel:"JA_GEMINI_BIBLE_BACKGROUND",
             title:"Elegir imagen de fondo para Biblia",multiple:false,read:false,
             filter:{name:"Imágenes PNG, JPG o WEBP",extensions:["png","jpg","jpeg","webp"]}})
@@ -3396,6 +3465,12 @@
         if(get(outLocked))return notice("Las salidas están bloqueadas")
         const live=getLiveScriptureOutputIds()
         const reference=JSON.stringify(get(activeScripture).reference||null)
+        if(chooseOutput().length===0){
+            if(!localBible?.out.slide || localBible.reference!==reference || localBible.version!==activeBibleId)return notice("Primero proyecta este versículo en Programa local.")
+            if(!biblePreviewReady || biblePreviewReference!==reference || biblePreviewOutputId!==JA_LOCAL_BIBLE_ID || !bibleDraft)return notice("Espera a que termine la Vista previa.")
+            updateLocalBibleProgram({...snapshotLocalBible(bibleDraft.out,activeBibleId,reference),following:localBible.following,black:localBible.black})
+            return
+        }
         if(!live.length || !live.includes(selectedId))
             return notice("Primero proyecta una Biblia en esta pantalla para aplicar el estilo en vivo.")
         if(live.some(id=>JSON.stringify(get(outputs)[id]?.out?.slide?.scriptureReference||null)!==reference))
@@ -3433,6 +3508,7 @@
                 bibleFollowEnabled=false
                 bibleFollowTargets=[]
                 bibleFollowVersion=""
+                if(localBible)localBible={...localBible,following:false}
                 activeBibleId=versions.value
                 drawerTabsData.update(data => ({...data,scripture:{...data.scripture,activeSubTab:activeBibleId}}))
                 scriptureView?.$set({active:activeBibleId})
@@ -3455,6 +3531,7 @@
             project.onclick=()=>{
                 if (get(outLocked)) return notice("Las salidas están bloqueadas")
                 const ids=chooseOutput()
+                if(!ids.length){publishLocalBible();return}
                 const marked=markedGroupTargets()
                 if(marked.length>1){void sendPreparedToGroup();return}
                 const destinationId=marked[0] || ""
@@ -3499,6 +3576,11 @@
             liveFollow.setAttribute("aria-pressed","false")
             liveFollow.onclick=()=>{
                 if(bibleNavigationBusy)return
+                if(chooseOutput().length===0){
+                    if(!localBible?.out.slide || localBible.version!==activeBibleId)return notice("Primero proyecta un versículo en Programa local.")
+                    localBible={...localBible,following:!localBible.following}
+                    updateBibleFollowControls();return
+                }
                 if(!bibleFollowGroupStillLive())
                     return notice("Primero proyecta un pasaje en las pantallas donde quieras avanzar versículos.")
                 bibleFollowEnabled=!bibleFollowEnabled
@@ -3510,7 +3592,7 @@
             editorButton.className="ja-bible-edit-style"
             editorButton.textContent="✎ Editar apariencia"
             editorButton.title="Fuente, tamaño, color, alineación y fondo por pantalla"
-            editorButton.onclick=()=>{if(!selectedId)return notice("Activa una pantalla antes de editar.");bibleEditorOpen=!bibleEditorOpen}
+            editorButton.onclick=()=>{bibleEditorOpen=!bibleEditorOpen}
             bar.append(editorButton)
             area.append(bar)
             scriptureTarget=document.createElement("div")
@@ -3559,14 +3641,15 @@
     }
     function renderRealHeader() {
         const configured = Object.values(get(outputs)).filter(x=>x?.enabled && !x?.stageOutput)
-        const active = configured.filter(x=>x.active)
+        const physical=chooseOutput()
+        const active = configured.filter(x=>x.active && !!x.screen && knownExternalDisplayIds.has(String(x.screen)))
         for (const entry of mockNodes) {
             const original=entry.original
             if (/Pantallas conectadas/i.test(original)) entry.node.nodeValue = "Salidas:"
             else if (/^[0-9]+\/[0-9]+$/.test(original)) entry.node.nodeValue = active.length + "/" + configured.length
             else if (/Guardado/i.test(original)) entry.node.nodeValue = get(saved) ? "Guardado" : "Cambios pendientes"
             else if (/Estado:\s*En vivo|^En vivo$/i.test(original))
-                entry.node.nodeValue = active.length ? "Salida activa" : "Sin salida activa"
+                entry.node.nodeValue = physical.length ? "Salida externa activa" : "Sin salida externa"
             else if (/Modo:\s*Servicio/i.test(original)) entry.node.nodeValue = "Biblioteca local · Archivos reales"
         }
         // El mock incluía medidores sin conexión al audio real.
@@ -3598,7 +3681,7 @@
             if(channel === "JA_GEMINI_BIBLE_BACKGROUND") {
                 const destination=bibleBackgroundPickerTarget
                 bibleBackgroundPickerTarget=""
-                if(!destination || destination!==selectedId || !get(outputs)[destination]?.active)return
+                if(!destination || destination!==(selectedId || JA_LOCAL_BIBLE_ID) || (destination!==JA_LOCAL_BIBLE_ID && !get(outputs)[destination]?.active))return
                 const path=Array.isArray(files)&&typeof files[0]==="string"?files[0]:""
                 if(path && /\.(png|jpe?g|webp)$/i.test(path)){
                     setJABibleAppearance(destination,{backgroundMode:"image",backgroundPath:path})
@@ -3842,6 +3925,7 @@
     }
     function project() {publishPreparedMedia()}
     function clearProgram() {
+        if(chooseOutput().length===0 && localBible && !get(outLocked)){updateLocalBibleProgram(null);return}
         if (!selectedId || !get(outputs)[selectedId]?.active) return notice("Selecciona una salida activa para limpiar")
         if (get(outLocked)) return notice("La salida está bloqueada")
         clearBackground(selectedId)
@@ -4165,6 +4249,7 @@
             jaAudioPath=""
             stopVideoState?.()
             programRenderer?.$destroy()
+            localBibleRenderer?.$destroy()
             for (const off of cleanup) off()
             cleanup = []
         }
@@ -4226,7 +4311,7 @@
             on:action={event=>{void playlistPanelAction(event.detail)}}/>
     {/if}
     {#if bibleEditorOpen && mode==="biblia"}
-        <JaGeminiBibleEditor outputId={selectedId} on:close={() => {bibleEditorOpen=false}}
+        <JaGeminiBibleEditor outputId={bibleEditOutputId} on:close={() => {bibleEditorOpen=false}}
             on:chooseBackground={chooseBibleBackground}
             on:applyToProgram={() => {void applyBibleStyleToProgram()}}/>
     {/if}

@@ -452,7 +452,7 @@ test("Biblia: editor real aplica el mismo estilo en Vista previa, Programa y nav
  const model=read("engine/src/frontend/utils/jaBibleAppearance.ts")
  const schema=read("engine/src/types/Show.ts")
  assert.ok(shell.includes('editorButton.textContent="✎ Editar apariencia"'),"Editor no visible en Biblia")
- assert.ok(shell.includes("<JaGeminiBibleEditor outputId={selectedId}"),"Editor no recibe destino inspeccionado")
+ assert.ok(shell.includes("<JaGeminiBibleEditor outputId={bibleEditOutputId}"),"Editor no recibe destino inspeccionado")
  assert.ok(shell.includes("loadJABibleAppearances()"),"No se hidratan estilos guardados")
  assert.ok(shell.includes("jaBibleAppearances.subscribe"),"Los cambios de edición no actualizan Vista previa")
  assert.ok(shell.includes("prepareGeminiScriptureDraft(selectedId)"),"Preview usa un estilo global incorrecto")
@@ -1251,4 +1251,16 @@ test("P28: playlists have opt-in automatic Program publication with guarded targ
  assert.ok(shell.includes('localStorage.getItem("ja-main-projector")===mainId'),"Primary must remain fixed during automatic send")
  assert.ok(shell.includes("targets,{replaceScripture:true,requireAll:true}"),"Publish only to previously selected targets")
  assert.ok(shell.includes("if(list.autoPublish){"),"Normal playlists must not publish just by preparing")
+})
+
+test("Biblia local: borrador nativo sin pantalla y Programa local aislado",()=>{
+ const shell=read("engine/src/frontend/components/ja/JaGeminiShell.svelte")
+ const publish=shell.split("function publishLocalBible()")[1].split("function updateBibleViewButtons()")[0]
+ assert.ok(publish.includes("chooseOutput().length || get(outLocked)"))
+ assert.ok(publish.includes("biblePreviewOutputId!==JA_LOCAL_BIBLE_ID"))
+ assert.ok(publish.includes("snapshotLocalBible(bibleDraft.out"))
+ assert.ok(!publish.includes("sendScriptureToJAOutputs")&&!publish.includes("outputs.update")&&!publish.includes("setOutput("))
+ assert.ok(shell.includes("await prepareGeminiScriptureDraft(JA_LOCAL_BIBLE_ID)"))
+ assert.ok(shell.includes("if(available.length && localBible?.following)"))
+ assert.ok(shell.includes("Programa local · Sin emisión externa"))
 })

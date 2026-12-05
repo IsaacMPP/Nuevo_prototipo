@@ -1,6 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher } from "svelte"
     import { outputs } from "../../stores"
+    import { JA_LOCAL_BIBLE_ID } from "../../utils/jaLocalBibleProgram"
     import {
         DEFAULT_JA_BIBLE_APPEARANCE,JA_BIBLE_FONT_FAMILIES,jaBibleAppearances,
         setJABibleAppearance,resetJABibleAppearance,
@@ -11,7 +12,7 @@
     const dispatch=createEventDispatcher()
     $: appearance = $jaBibleAppearances[outputId] || DEFAULT_JA_BIBLE_APPEARANCE
     $: customized = !!$jaBibleAppearances[outputId]
-    $: screenName = $outputs[outputId]?.name || "Salida seleccionada"
+    $: screenName = outputId===JA_LOCAL_BIBLE_ID ? "Programa local (consola)" : $outputs[outputId]?.name || "Salida seleccionada"
     const chooseWeight=(value:string) => setStyle("fontWeight",value==="bold"?"bold":"normal")
     const chooseHorizontal=(value:string) => setStyle("textAlign",value==="left"||value==="right"?value:"center")
     const chooseVertical=(value:string) => setStyle("verticalAlign",value==="top"||value==="bottom"?value:"center")
