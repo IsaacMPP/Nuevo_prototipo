@@ -4,6 +4,7 @@ on:
     branches:
       - experiment/gemini-freeshow
       - development/ja-post-stable-2026-11-09
+      - development/ja-integracion-ceremonias-2026-12-04
   workflow_dispatch:
 
 permissions:
@@ -70,6 +71,24 @@ jobs:
         working-directory: engine
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verificar instalador y registrar huella SHA-256
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -Path engine/dist,engine/release -Filter '*.exe' -File -ErrorAction SilentlyContinue)
+          if ($installers.Count -eq 0) { throw 'No se generó ningún instalador EXE.' }
+          foreach ($installer in $installers) {
+            if ($installer.Length -lt 1MB) { throw "Instalador sospechosamente pequeño: $($installer.Name)" }
+          }
+          $manifest = [ordered]@{
+            commit = $env:GITHUB_SHA
+            branch = $env:GITHUB_REF_NAME
+            workflow_run = $env:GITHUB_RUN_ID
+            windows_physical_acceptance = 'pending'
+            installers = @($installers | ForEach-Object {
+              [ordered]@{ path = $_.FullName.Substring((Get-Location).Path.Length + 1); bytes = $_.Length; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash }
+            })
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 engine/ja-recovery-manifest.json
       - name: Publicar instalador experimental
         uses: actions/upload-artifact@v4
         with:
@@ -78,5 +97,6 @@ jobs:
             engine/dist/*.exe
             engine/release/*.exe
             engine/ja-gemini-build-info.json
+            engine/ja-recovery-manifest.json
           if-no-files-found: error
           retention-days: 14
