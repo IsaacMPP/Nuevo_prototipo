@@ -1264,3 +1264,15 @@ test("Biblia local: borrador nativo sin pantalla y Programa local aislado",()=>{
  assert.match(shell, /if\s*\(\s*available\.length\s*&&\s*localBible\?\.following\s*\)\s*localBible\s*=\s*\{\s*\.\.\.localBible\s*,\s*following\s*:\s*false\s*\}/, "Al reconectar una pantalla debe desarmarse el seguimiento local")
  assert.ok(shell.includes("Programa local · Sin emisión externa"))
 })
+
+test("R1 emblemas: biblioteca propia, preparación privada y reutilización de proyección",()=>{
+ const shell=read("engine/src/frontend/components/ja/JaGeminiShell.svelte")
+ const panel=read("engine/src/frontend/components/ja/JaGeminiEmblems.svelte")
+ assert.ok(shell.includes('["emblemas","⚑ Emblemas e ideales"]'))
+ assert.ok(shell.includes('emblemsPanel=new JaGeminiEmblems'))
+ assert.ok(shell.includes('prepare(event.detail,false)'))
+ assert.ok(panel.includes('Main.READ_FOLDER')&&panel.includes('JA_GEMINI_EMBLEM_FOLDER'))
+ assert.ok(panel.includes('resolveEmblems(snapshot,entries)'))
+ assert.ok(!panel.includes('sendToJAOutputs')&&!panel.includes('setOutput('))
+ assert.ok(panel.includes('JA_GEMINI_EMBLEM_FILE'))
+})

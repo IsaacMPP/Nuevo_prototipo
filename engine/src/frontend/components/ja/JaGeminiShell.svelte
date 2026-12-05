@@ -43,6 +43,8 @@
     import { videoSync } from "../media/video/videoSync"
     import PreviewOutput from "../output/preview/PreviewOutput.svelte"
     import JaGeminiBiblePreview from "./JaGeminiBiblePreview.svelte"
+    import JaGeminiEmblems from "./JaGeminiEmblems.svelte"
+    let emblemsPanel: JaGeminiEmblems | null = null
     import { JA_LOCAL_BIBLE_ID, snapshotLocalBible, canFollowLocalBible, type LocalBibleProgram } from "../../utils/jaLocalBibleProgram"
     import JaGeminiBibleEditor from "./JaGeminiBibleEditor.svelte"
     import { jaBibleAppearances, loadJABibleAppearances, setJABibleAppearance } from "../../utils/jaBibleAppearance"
@@ -71,7 +73,7 @@
     let syncedTargetIds = new Set<string>()
     let quickTargetsInitialized = false
     let publishingGroup = false
-    let mode: "multimedia" | "himnario" | "biblia" | "youtube" | "presentaciones" | "captura" = "multimedia"
+    let mode: "multimedia" | "himnario" | "biblia" | "youtube" | "presentaciones" | "captura" | "emblemas" = "multimedia"
     // Restore the approved card design; only the number of shown cards grows.
     // Never create all 613 thumbnail requests at once on low-end machines.
     const LIBRARY_FIRST_BATCH = 160
@@ -1056,7 +1058,7 @@
     function jaOnlyAudioSend(targets:string[]):boolean{
         const path=prepared
         if(!audioOnlyLocal || !path || getMediaType(getExtension(path))!=="video" ||
-            (mode!=="multimedia" && mode!=="himnario"))return false
+            (mode!=="multimedia" && mode!=="himnario" && mode!=="emblemas"))return false
         void playJAOnlySound(path,targets,()=>prepared===path && audioOnlyLocal)
         return true
     }
@@ -1938,6 +1940,7 @@
         biblePreviewReady = false
         biblePreviewReference = ""
         prepared = ""
+        emblemsPanel?.$set({preparedPath:""})
         followProgram = false
         const preview = el("previewCanvasContent")
         if (preview) {
@@ -3066,7 +3069,7 @@
         if(area.scrollHeight-area.scrollTop-area.clientHeight<280)appendLibraryCards()
     }
     function renderLibrary() {
-        if (!host) return
+        if (!host || (mode!=="multimedia" && mode!=="himnario")) return
         if (thumbObserver) { thumbObserver.disconnect(); thumbObserver = null }
         const area=el(mode==="himnario"?"hymnModuleGrid":"multimediaCardsGrid")
         if(!area)return
@@ -3090,7 +3093,7 @@
         showCounts()
         renderToolbar()
     }
-    function showModule(next: "multimedia" | "himnario" | "biblia" | "youtube" | "presentaciones" | "captura") {
+    function showModule(next: "multimedia" | "himnario" | "biblia" | "youtube" | "presentaciones" | "captura" | "emblemas") {
         if (mode === "biblia" && next !== "biblia") {
             bibleEditorOpen=false
             bibleFollowEnabled=false
@@ -3124,7 +3127,12 @@
             presentationsPanel.$destroy();presentationsPanel=null
         }
         mode=next
-        for(const [module,section] of [["multimedia","moduleView_multimedia"],["himnario","moduleView_himnario"],["biblia","moduleView_biblia"],["other","moduleView_other"]]) {
+        if(!el("moduleView_emblemas")){
+            const section=document.createElement("div")
+            section.id="moduleView_emblemas";section.className="hidden flex-col h-full min-h-0 overflow-hidden"
+            el("moduleView_multimedia")?.parentElement?.append(section)
+        }
+        for(const [module,section] of [["emblemas","moduleView_emblemas"],["multimedia","moduleView_multimedia"],["himnario","moduleView_himnario"],["biblia","moduleView_biblia"],["other","moduleView_other"]]) {
             const node=el(section)
             const visible=module==="other" ? (next==="youtube"||next==="presentaciones"||next==="captura") : module===next
             if(node){node.classList.toggle("hidden",!visible);node.classList.toggle("flex",visible)}
@@ -3132,6 +3140,18 @@
         setupNavigation()
         refreshOnlyAudioButton()
         if(next==="biblia") {clearPresentationPreview();void registerJARV1909().then(()=>{updateBibleUI();if(get(outputs)[selectedId]?.out?.slide?.id==="temp")void restoreBibleControlForOutput(selectedId);else scheduleBiblePreview()});updateBibleUI();scheduleBiblePreview()}
+        else if(next==="emblemas"){
+            const target=el("moduleView_emblemas")
+            if(target&&!emblemsPanel){
+                emblemsPanel=new JaGeminiEmblems({target,props:{preparedPath:prepared}})
+                emblemsPanel.$on("prepare",event=>{
+                    if(mode!=="emblemas"||!geminiFileType(event.detail))return
+                    prepare(event.detail,false)
+                    notice("Recurso ceremonial preparado. Programa no cambió.")
+                })
+            }
+            emblemsPanel?.$set({preparedPath:prepared})
+        }
         else if(next==="captura"){
             if(capturePanel){
                 const target=el("moduleView_other")
@@ -3764,6 +3784,7 @@
             ["biblia","▣ Biblia"],
             ["himnario","♫ Himnario"],
             ["multimedia","▶ Multimedia"],
+            ["emblemas","⚑ Emblemas e ideales"],
             ["youtube","▶ YouTube"],
             ["presentaciones","▣ Presentaciones"],
             ["captura","▣ Captura de ventanas"],
@@ -3775,7 +3796,7 @@
             button.className="ja-nav-button w-full px-3 py-3 text-left text-sm text-slate-200 hover:bg-[#142c54] rounded-md"
             button.textContent=label
             button.setAttribute("aria-current",String(id===mode))
-            if(id==="biblia"||id==="multimedia"||id==="himnario"||id==="youtube"||id==="presentaciones"||id==="captura")
+            if(id==="biblia"||id==="multimedia"||id==="himnario"||id==="youtube"||id==="presentaciones"||id==="captura"||id==="emblemas")
                 button.onclick=()=>showModule(id)
             else if(id==="listas")
                 button.onclick=focusPersistentPlaylist
@@ -3861,6 +3882,7 @@
         biblePreviewRenderer = null
         biblePreviewReady = false
         prepared = path
+        emblemsPanel?.$set({preparedPath:path})
         refreshOnlyAudioButton()
         const samePlayingVideo = autoplay && !!(playingPath && selectedId &&
             normalizeJAContentPath(path)===normalizeJAContentPath(playingPath) &&
@@ -4223,6 +4245,8 @@
             for (const renderer of screenRenderers) renderer.$destroy()
             screenRenderers=[]
             libraryToolbar?.remove()
+            emblemsPanel?.$destroy()
+            emblemsPanel=null
             youtubePanel?.$destroy()
             youtubePanel=null
             // Never leave PageUp/PageDown captured after the JA console closes.
